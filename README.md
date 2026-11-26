@@ -2,6 +2,11 @@
 
 A complete media server setup using Docker Compose with automated downloading, organization, and streaming capabilities.
 
+## Guides and Resources
+
+- https://akitaonrails.com/2024/04/03/meu-netflix-pessoal-com-docker-compose
+- https://www.reddit.com/r/pirataria/comments/18ch7bt/guia_do_streaming_dom%C3%A9stico_automatizado_sonarr/
+
 ## Services Included
 
 - **qBittorrent** (Port 8080) - BitTorrent client for downloading content
@@ -41,7 +46,7 @@ docker-compose up -d
 
 4. Access the services at:
    - qBittorrent: http://localhost:8080
-     - Default credentials: admin / adminadmin
+     - Check the default username/password in the qBittorrent container logs and change it immediately after logging in
    - Jackett: http://localhost:9117
    - Radarr: http://localhost:7878
    - Sonarr: http://localhost:8989
@@ -55,7 +60,8 @@ docker-compose up -d
 The services use the following default environment variables (can be customized via `.env` file):
 - `PUID=1000` - User ID for file permissions
 - `PGID=1000` - Group ID for file permissions
-- `TZ=Etc/UTC` - Timezone (change to your local timezone, e.g., `America/New_York`)
+- `TZ=America/Sao_Paulo` - Timezone (change to your local timezone, e.g., `America/New_York`)
+- `PLEX_CONFIG_PATH=./config` - Base path for plex configuration, need to be a ssd for transcoding performance
 - `CONFIG_PATH=./config` - Base path for configuration files
 - `DOWNLOADS_PATH=./downloads` - Path for downloads
 - `MOVIES_PATH=./media/movies` - Path for movie library
@@ -80,7 +86,7 @@ These directories will be created automatically when you start the services.
 
 ### 1. Configure qBittorrent
 1. Access qBittorrent at http://localhost:8080
-2. Login with default credentials (admin/adminadmin)
+2. Login with default credentials (check container logs for username/password)
 3. Change the default password in Tools → Options → Web UI
 
 ### 2. Configure Jackett
@@ -115,12 +121,58 @@ FlareSolverr runs automatically. In Jackett, configure it as:
    - Address: http://sonarr:8989
    - API Key: (from Sonarr)
 
-### 7. Configure Plex
+### 7. (Optional) Dubbed content (PT-BR)
+By default, Radarr/Sonarr download releases with the original audio (subtitles are handled by Bazarr). To download a dubbed version only when you want it, create a separate **"Dublado"** Quality Profile and select it per movie/series. The default profile stays untouched.
+
+#### 7.1 Create the Custom Formats
+In **both** Radarr and Sonarr: Settings → Custom Formats → **+**
+
+**Dublado PT-BR** (leave every condition as *not Required*, so matching any one is enough):
+- Condition **Language**: `Portuguese (Brazil)` (or `Portuguese`)
+- Condition **Release Title** (regex):
+  ```
+  \b(dublado|dual[ ._-]?(audio|áudio)|nacional|pt[ ._-]?br|multi[ ._-]?audio)\b
+  ```
+
+**Dual Áudio** (optional, to prefer releases that contain both original and dubbed audio):
+- Condition **Release Title** (regex):
+  ```
+  \b(dual[ ._-]?(audio|áudio)|multi)\b
+  ```
+
+#### 7.2 Create the "Dublado" Quality Profile
+Settings → Profiles → clone your current profile and name it **Dublado**:
+- **Language** (Radarr only): `Any` — so multi-language releases are not rejected
+- Custom Format scores:
+  - `Dublado PT-BR`: **1000**
+  - `Dual Áudio`: **100**
+- **Minimum Custom Format Score**: **1000** — only grabs dubbed releases
+  - Set it to `0` instead if you just want to *prefer* dubbed and fall back to the original audio when no dubbed release exists
+- **Upgrade Until Custom Format Score**: **1100**
+
+#### 7.3 Usage
+- When adding a movie/series, choose the **Dublado** profile only for the titles you want dubbed
+- For titles already in the library: edit the title (or use the Mass Editor for several) and change the profile to **Dublado**, then run *Search* or *Interactive Search*
+
+#### 7.4 Tips
+- Brazilian indexers in Jackett/Prowlarr usually have more dubbed releases (use FlareSolverr for the ones behind Cloudflare)
+- Test the regex in Radarr via Settings → Custom Formats → *Test* with a title like `Movie.2023.1080p.WEB-DL.DUAL.AUDIO.PT-BR`
+- In *Interactive Search*, the score column shows whether a release matched the Custom Formats — useful to tune the regex
+- In Plex, set the preferred audio language per user (Settings → Languages) or switch the audio track during playback
+
+### 8. Configure Plex
 1. Access Plex at http://localhost:32400/web
 2. Sign in or create a Plex account
 3. Add libraries:
    - Movies: /movies
    - TV Shows: /tv
+
+### 9. Configure TV Plex App
+1. Open the Plex app on your TV
+2. Sign in with your Plex account
+3. Config the IP address of your Plex server (http://<your-server-ip>:32400)
+4. If you have issues with the TV app not connecting, make sure to check your firewall settings and ensure that port 32400 is open.
+4. If you keep having issues, force unsafe connections in the Plex app settings.
 
 ## Management
 
@@ -144,51 +196,6 @@ docker-compose logs -f
 ```bash
 docker-compose restart <service-name>
 ```
-
-## Troubleshooting
-
-### Permission Issues
-If you encounter permission errors, adjust the PUID and PGID values in your `.env` file to match your user:
-```bash
-id -u  # Get your PUID
-id -g  # Get your PGID
-```
-
-Then update your `.env` file:
-```
-PUID=1001  # Your user ID
-PGID=1001  # Your group ID
-```
-
-Restart the services after making changes:
-```bash
-docker-compose down
-docker-compose up -d
-```
-
-### Port Conflicts
-If any ports are already in use, you can modify them using environment variables in your `.env` file. For example, to change the qBittorrent web UI port:
-```
-QBITTORRENT_WEBUI_PORT=9080
-```
-
-For services without environment variable support, modify the port mappings in `docker-compose.yml`. Change the left side of the mapping:
-```yaml
-ports:
-  - "9117:9117"  # Change 9117 to your preferred port
-```
-
-Restart the services after making changes.
-
-### Network Issues
-Services communicate using the internal `media-network`. Ensure you use container names (e.g., `qbittorrent`, `jackett`) when configuring inter-service connections.
-
-## Security Notes
-
-- Change all default passwords after first login
-- Consider using a reverse proxy (like Nginx Proxy Manager or Traefik) for HTTPS
-- Restrict access to your local network or use a VPN
-- Keep your services updated regularly
 
 ## License
 

@@ -1,14 +1,11 @@
-version: '3.8'
-
 services:
-  # qBittorrent - BitTorrent client
   qbittorrent:
     image: lscr.io/linuxserver/qbittorrent:latest
     container_name: qbittorrent
     environment:
       - PUID=${PUID:-1000}
       - PGID=${PGID:-1000}
-      - TZ=${TZ:-Etc/UTC}
+      - TZ=${TZ}
       - WEBUI_PORT=${QBITTORRENT_WEBUI_PORT:-8080}
     volumes:
       - ${CONFIG_PATH:-./config}/qbittorrent:/config
@@ -18,17 +15,15 @@ services:
       - 6881:6881
       - 6881:6881/udp
     restart: unless-stopped
-    networks:
-      - media-network
 
-  # Jackett - Indexer proxy/translation
+  # Indexer proxy/translation
   jackett:
     image: lscr.io/linuxserver/jackett:latest
     container_name: jackett
     environment:
       - PUID=${PUID:-1000}
       - PGID=${PGID:-1000}
-      - TZ=${TZ:-Etc/UTC}
+      - TZ=${TZ}
       - AUTO_UPDATE=true
     volumes:
       - ${CONFIG_PATH:-./config}/jackett:/config
@@ -36,10 +31,8 @@ services:
     ports:
       - 9117:9117
     restart: unless-stopped
-    networks:
-      - media-network
 
-  # FlareSolverr - Cloudflare bypass
+  # Cloudflare bypass
   flaresolverr:
     image: ghcr.io/flaresolverr/flaresolverr:latest
     container_name: flaresolverr
@@ -47,21 +40,19 @@ services:
       - LOG_LEVEL=info
       - LOG_HTML=false
       - CAPTCHA_SOLVER=none
-      - TZ=${TZ:-Etc/UTC}
+      - TZ=${TZ}
     ports:
       - 8191:8191
     restart: unless-stopped
-    networks:
-      - media-network
 
-  # Radarr - Movie management
+  # Movie management
   radarr:
     image: lscr.io/linuxserver/radarr:latest
     container_name: radarr
     environment:
       - PUID=${PUID:-1000}
       - PGID=${PGID:-1000}
-      - TZ=${TZ:-Etc/UTC}
+      - TZ=${TZ}
     volumes:
       - ${CONFIG_PATH:-./config}/radarr:/config
       - ${MOVIES_PATH:-./media/movies}:/movies
@@ -69,20 +60,18 @@ services:
     ports:
       - 7878:7878
     restart: unless-stopped
-    networks:
-      - media-network
     depends_on:
       - qbittorrent
       - jackett
 
-  # Sonarr - TV show management
+  # TV show management
   sonarr:
     image: lscr.io/linuxserver/sonarr:latest
     container_name: sonarr
     environment:
       - PUID=${PUID:-1000}
       - PGID=${PGID:-1000}
-      - TZ=${TZ:-Etc/UTC}
+      - TZ=${TZ}
     volumes:
       - ${CONFIG_PATH:-./config}/sonarr:/config
       - ${TV_PATH:-./media/tv}:/tv
@@ -90,20 +79,18 @@ services:
     ports:
       - 8989:8989
     restart: unless-stopped
-    networks:
-      - media-network
     depends_on:
       - qbittorrent
       - jackett
 
-  # Bazarr - Subtitle management
+  # Subtitle management
   bazarr:
     image: lscr.io/linuxserver/bazarr:latest
     container_name: bazarr
     environment:
       - PUID=${PUID:-1000}
       - PGID=${PGID:-1000}
-      - TZ=${TZ:-Etc/UTC}
+      - TZ=${TZ}
     volumes:
       - ${CONFIG_PATH:-./config}/bazarr:/config
       - ${MOVIES_PATH:-./media/movies}:/movies
@@ -111,30 +98,53 @@ services:
     ports:
       - 6767:6767
     restart: unless-stopped
-    networks:
-      - media-network
     depends_on:
       - radarr
       - sonarr
 
-  # Plex - Media server
+  # Indexer management
+  prowlarr:
+    image: ghcr.io/hotio/prowlarr:latest
+    restart: unless-stopped
+    depends_on:
+      - flaresolverr
+    environment:
+      - TZ=${TZ}
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+    volumes:
+      - ${CONFIG_PATH:-./config}/prowlarr:/config
+    ports:
+      - 9696:9696
+
   plex:
     image: lscr.io/linuxserver/plex:latest
     container_name: plex
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
     environment:
       - PUID=${PUID:-1000}
       - PGID=${PGID:-1000}
-      - TZ=${TZ:-Etc/UTC}
+      - TZ=${TZ}
       - VERSION=docker
+      - ADVERTISE_IP=http://192.168.0.170:32400/
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
     volumes:
-      - ${CONFIG_PATH:-./config}/plex:/config
+      - ${PLEX_CONFIG_PATH:-./config}:/config
       - ${TV_PATH:-./media/tv}:/tv
       - ${MOVIES_PATH:-./media/movies}:/movies
+    # network_mode host does not work with Docker Desktop on Windows, so we need to expose the necessary ports instead
     ports:
       - 32400:32400
       - 1900:1900/udp
       - 3005:3005
-      - 5353:5353/udp
+      - 3535:5353/udp
       - 8324:8324
       - 32410:32410/udp
       - 32412:32412/udp
@@ -142,9 +152,3 @@ services:
       - 32414:32414/udp
       - 32469:32469
     restart: unless-stopped
-    networks:
-      - media-network
-
-networks:
-  media-network:
-    driver: bridge
